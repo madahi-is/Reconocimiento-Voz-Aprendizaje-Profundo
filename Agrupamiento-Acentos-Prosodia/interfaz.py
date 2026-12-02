@@ -96,9 +96,6 @@ class App:
         self.selection.pack(side="left", padx=(6, 8))
         self.selection.bind("<<ComboboxSelected>>", lambda _: self.show_results())
         ttk.Button(result_toolbar, text="Actualizar", command=self.refresh_runs).pack(side="left")
-        self.plot_button = ttk.Button(result_toolbar, text="Ver gráfico…", command=self.show_plot)
-        self.plot_button.pack(side="right")
-
         tools = ttk.Frame(results)
         tools.pack(fill="x")
         for label, callback in (
@@ -112,27 +109,31 @@ class App:
         self.result_tabs.pack(fill="both", expand=True, pady=(10, 0))
         summary = ttk.Frame(self.result_tabs, padding=12)
         assignments = ttk.Frame(self.result_tabs, padding=12)
+        graphs = ttk.Frame(self.result_tabs, padding=8)
         log_frame = ttk.Frame(self.result_tabs, padding=8)
         self.result_tabs.add(summary, text="Resumen")
         self.result_tabs.add(assignments, text="Grabaciones por cluster")
+        self.result_tabs.add(graphs, text="Gráficas")
         self.result_tabs.add(log_frame, text="Registro")
 
         self.summary = ttk.Label(summary, text="Todavía no hay corridas.", wraplength=850, justify="left")
         self.summary.pack(anchor="w", pady=(0, 12))
         ttk.Label(summary, text="Métricas para el k utilizado en la corrida").pack(anchor="w", pady=(0, 5))
         self.metrics = self.table(summary, ("algoritmo", "clusters", "silueta", "davies_bouldin", "inercia"), 4)
-        self.selected_plot = tk.StringVar(value="seleccion_k.png")
         self.plot_options = (
             ("Selección de k", "seleccion_k.png"),
             ("Clusters K-Means", "clusters_kmeans.png"),
             ("Clusters jerárquicos Ward", "clusters_ward.png"),
             ("Dendrograma Ward", "dendrograma.png"),
         )
-        plot_row = ttk.Frame(summary)
-        plot_row.pack(fill="x", pady=(12, 0))
-        ttk.Label(plot_row, text="Gráfico").pack(side="left")
-        ttk.Combobox(plot_row, state="readonly", width=32, textvariable=self.selected_plot,
-                     values=[filename for _, filename in self.plot_options]).pack(side="left", padx=6)
+        self.plot_notebook = ttk.Notebook(graphs)
+        self.plot_notebook.pack(fill="both", expand=True)
+        self.plot_frames = {}
+        self.plot_canvases = {}
+        for title, filename in self.plot_options:
+            frame = ttk.Frame(self.plot_notebook, padding=6)
+            self.plot_notebook.add(frame, text=title)
+            self.plot_frames[filename] = frame
 
         self.assign_info = ttk.Label(assignments, text="Selecciona una corrida para ver sus clusters.")
         self.assign_info.pack(anchor="w", pady=(0, 8))
@@ -301,6 +302,7 @@ class App:
         self.assign_info.configure(text="Selecciona una corrida para ver sus clusters.")
         self.write(self.result_log, "")
         if folder is None:
+            self.refresh_plots(None)
             return
 
         config_path = folder / "config.json"
@@ -343,6 +345,7 @@ class App:
         ))
         self.write(self.result_log, (folder / "registro.log").read_text(encoding="utf-8", errors="replace")
                    if (folder / "registro.log").is_file() else "No hay registro guardado para esta corrida.")
+        self.refresh_plots(folder)
 
     @staticmethod
     def format_metric(value):
@@ -351,31 +354,29 @@ class App:
         except (TypeError, ValueError):
             return "—"
 
-    def show_plot(self):
-        folder = self.selected()
-        if not folder:
-            messagebox.showinfo("Sin corrida", "Selecciona una corrida con resultados.")
-            return
-        filename = self.selected_plot.get()
-        path = folder / filename
-        if not path.is_file():
-            messagebox.showinfo("Gráfico no disponible", f"La corrida no contiene {filename}.")
-            return
-        import matplotlib.image as mpimg
-        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-        from matplotlib.figure import Figure
+    def refresh_plots(self, folder):
+        self.plot_canvases.clear()
+        for title, filename in self.plot_options:
+            frame = self.plot_frames[filename]
+            for child in frame.winfo_children():
+                child.destroy()
+            path = folder / filename if folder else None
+            if not path or not path.is_file():
+                message = "Selecciona una corrida para ver esta gráfica." if not folder else f"Esta corrida no contiene {filename}."
+                ttk.Label(frame, text=message).pack(fill="both", expand=True)
+                continue
+            import matplotlib.image as mpimg
+            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+            from matplotlib.figure import Figure
 
-        title = dict(self.plot_options).get(filename, filename)
-        figure = Figure(figsize=(10, 6), layout="tight")
-        axis = figure.add_subplot()
-        axis.imshow(mpimg.imread(path))
-        axis.axis("off")
-        popup = tk.Toplevel(self.root)
-        popup.title(f"{title} · {folder.name}")
-        canvas = FigureCanvasTkAgg(figure, master=popup)
-        canvas.draw()
-        canvas.get_tk_widget().pack(fill="both", expand=True)
-        popup.geometry("900x600")
+            figure = Figure(figsize=(9, 5), layout="tight")
+            axis = figure.add_subplot()
+            axis.imshow(mpimg.imread(path))
+            axis.axis("off")
+            canvas = FigureCanvasTkAgg(figure, master=frame)
+            canvas.draw()
+            canvas.get_tk_widget().pack(fill="both", expand=True)
+            self.plot_canvases[filename] = canvas
 
     def compare(self):
         folder = self.selected()
