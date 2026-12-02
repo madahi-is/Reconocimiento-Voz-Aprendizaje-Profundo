@@ -41,3 +41,14 @@ El agrupamiento automático compara k de 2 a 10 (limitado por el tamaño del dat
 Ejecuta `python interfaz.py` o abre `Abrir interfaz.cmd`. Elige la carpeta con grabaciones; la búsqueda incluye subcarpetas. Puedes limitar el número de audios, fijar k y adjuntar el CSV de evaluación externa. Usa «Abrir corridas» para ver registros y resultados.
 
 Formatos admitidos: WAV, MP3, FLAC, OGG y M4A. Se requieren al menos tres grabaciones utilizables. Dataset sugerido: Speech Accent Archive (`recordings/recordings` y `speakers_all.csv`).
+
+## Dataset incluido con Git LFS
+
+La rama del proyecto incluye `speech-accent-archive.zip` mediante Git LFS. Después de clonar, descarga el archivo grande y extráelo desde PowerShell:
+
+```powershell
+git lfs pull
+Expand-Archive .\speech-accent-archive.zip -DestinationPath .\accent_data
+```
+
+La carpeta `accent_data/` queda fuera de Git; el ZIP versionado es la copia compartida del dataset. Para que Git LFS descargue el archivo, instala Git LFS antes de clonar o ejecutar `git lfs pull`.
