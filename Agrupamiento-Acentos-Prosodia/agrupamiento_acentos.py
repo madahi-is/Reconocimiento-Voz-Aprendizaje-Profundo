@@ -183,10 +183,15 @@ def validate_external(names, labels, meta_path, column):
     file_col = next((col for col in ("filename", "file", "archivo") if col in metadata.columns), None)
     if file_col is None or column not in metadata.columns:
         raise ValueError("El CSV debe incluir la columna filename y la columna de evaluación indicada.")
-    metadata["_key"] = metadata[file_col].astype(str).map(lambda value: Path(value).name)
+    # El CSV del Speech Accent Archive guarda filename sin extensión; los audios
+    # sí llevan .mp3. Comparar el nombre base permite emparejar ambos formatos.
+    metadata["_key"] = metadata[file_col].astype(str).map(lambda value: Path(value).stem.casefold())
     lookup = metadata.drop_duplicates("_key").set_index("_key")[column]
-    truth = pd.Series([lookup.get(Path(name).name, np.nan) for name in names], index=range(len(names)))
-    mask = truth.notna().to_numpy()
+    truth = pd.Series(
+        [lookup.get(Path(name).stem.casefold(), np.nan) for name in names],
+        index=range(len(names)),
+    )
+    mask = truth.notna().to_numpy(copy=True)
     if mask.sum() < 2 or truth[mask].nunique() < 2:
         print(f"Validación externa omitida: faltan etiquetas distintas en '{column}'.")
         return
