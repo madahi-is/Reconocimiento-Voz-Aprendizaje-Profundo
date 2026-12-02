@@ -1,0 +1,6 @@
+/corridas/
+/__pycache__/
+/accent_data/
+/data/
+/speech-accent-archive.zip
+*.py[cod]
