@@ -24,6 +24,7 @@ PERCENT_METRICS = {"exactitud", "precision_macro", "recall_macro", "f1_macro"}
 
 
 def read_rows(path):
+    """Lee un CSV de resultados y devuelve sus filas como diccionarios."""
     if not path.is_file():
         return []
     with path.open(encoding="utf-8-sig", newline="") as file:
@@ -32,6 +33,7 @@ TRAIN_MODULES = ("pandas", "numpy", "librosa", "matplotlib", "sklearn", "tensorf
 
 
 def dependency_error(modules):
+    """Describe los paquetes faltantes y el comando para instalarlos."""
     missing = [name for name in modules if find_spec(name) is None]
     if missing:
         return (
@@ -44,7 +46,7 @@ def dependency_error(modules):
 
 
 def relaunch_with_installed_python():
-    """Usa la instalación local si el intérprete del editor no tiene los paquetes."""
+    """Relanza la aplicación con Python local si el intérprete actual carece de dependencias."""
     local_app_data = os.environ.get("LOCALAPPDATA")
     if not local_app_data or not dependency_error(TRAIN_MODULES):
         return False
@@ -59,6 +61,7 @@ def relaunch_with_installed_python():
 
 
 def unpack_wavs(source, target):
+    """Extrae los WAV de un ZIP a la carpeta de la corrida."""
     with ZipFile(source) as archive:
         for entry in archive.infolist():
             path = PurePosixPath(entry.filename.replace(chr(92), "/"))
@@ -80,8 +83,9 @@ def unpack_wavs(source, target):
 
 
 def prepare_dataset(source, run):
+    """Prepara el dataset y guarda el resumen de clases y hablantes."""
     import pandas as pd
-    from audio_utils import split_by_speaker
+    from audio_utils import dataset_label_and_speaker, split_by_speaker
 
     root = Path(source)
     if root.is_file():
@@ -92,13 +96,11 @@ def prepare_dataset(source, run):
         raise ValueError("Selecciona una carpeta de clases o un ZIP con audios WAV.")
     rows = []
     for file in sorted(root.rglob("*.wav")):
-        parts = file.relative_to(root).parts
-        if len(parts) < 2:
-            raise ValueError("Coloca cada WAV dentro de una carpeta de clase.")
-        rows.append((parts[0], file.stem.split("_")[0]))
+        clase, hablante = dataset_label_and_speaker(file.relative_to(root))
+        rows.append((clase, hablante))
     data = pd.DataFrame(rows, columns=["clase", "hablante"])
     if data.clase.nunique() < 2:
-        raise ValueError("Se necesitan al menos dos carpetas de clases con WAV.")
+        raise ValueError("Se necesitan al menos dos clases con WAV.")
     config = json.loads((run / "config.json").read_text(encoding="utf-8"))
     for name, indices in zip(("train", "val", "test"), split_by_speaker(data.hablante, seed=config["seed"])):
         data.loc[indices, "particion"] = name
@@ -109,6 +111,7 @@ def prepare_dataset(source, run):
 
 
 def worker(run):
+    """Prepara una corrida y delega el entrenamiento al módulo de modelos."""
     error = dependency_error(TRAIN_MODULES)
     if error:
         print(error, file=sys.stderr)
@@ -141,15 +144,37 @@ class App:
         tabs.pack(fill="both", expand=True, padx=12, pady=12)
         train = ttk.Frame(tabs, padding=12)
         results = ttk.Frame(tabs, padding=12)
+        about = ttk.Frame(tabs, padding=18)
         tabs.add(train, text="Dataset y entrenamiento")
         tabs.add(results, text="Resultados y predicción")
+        tabs.add(about, text="Propósito y uso")
 
+        ttk.Label(
+            about,
+            text=(
+                "Propósito del modelo\n\n"
+                "Clasificar grabaciones de voz según las clases incluidas en el dataset (por ejemplo, habla normal y grito) "
+                "a partir de sus características acústicas y prosódicas. La interfaz permite entrenar y comparar CNN, "
+                "BiLSTM y CNN-BiLSTM, y consultar las puntuaciones Softmax por clase para un WAV.\n\n"
+                "Utilidad\n\n"
+                "Apoyar el análisis exploratorio de grabaciones: revisar cómo se distinguen las clases, comparar arquitecturas "
+                "y observar el desempeño en hablantes reservados para prueba. Además, calcula la F0 mediana de cada audio, "
+                "lo categoriza como tono bajo, normal o elevado y compara la distribución entre las clases del dataset.\n\n"
+                "Las categorías de tono se basan en terciles de F0 del conjunto de entrenamiento y describen la altura tonal "
+                "relativa dentro de ese corpus. Son un análisis complementario: la clase predicha por la red y el nivel de F0 "
+                "son resultados distintos."
+            ),
+            justify="left", wraplength=850,
+        ).pack(anchor="nw", fill="x")
+
+        ravdess = PROJECT / "data" / "RAVDESS_16k" / "Audio_Speech_Actors_01-24_16k"
         risc = PROJECT.parent / "RISC" / "RISC" / "speech"
-        self.dataset = tk.StringVar(value=str(risc) if risc.is_dir() else "")
-        self.arch = tk.StringVar(value="cnn")
-        self.epochs = tk.StringVar(value="10")
+        default_dataset = ravdess if ravdess.is_dir() else risc
+        self.dataset = tk.StringVar(value=str(default_dataset) if default_dataset.is_dir() else "")
+        self.arch = tk.StringVar(value="cnn_lstm")
+        self.epochs = tk.StringVar(value="30")
         self.seed = tk.StringVar(value="42")
-        ttk.Label(train, text="Carpeta de clases o ZIP con audios WAV").pack(anchor="w")
+        ttk.Label(train, text="Carpeta de dataset o ZIP con audios WAV").pack(anchor="w")
         ttk.Entry(train, textvariable=self.dataset).pack(fill="x", pady=6)
         actions = ttk.Frame(train)
         actions.pack(fill="x")
@@ -181,23 +206,28 @@ class App:
         self.selection.bind("<<ComboboxSelected>>", lambda _: self.show_results())
         ttk.Label(filters, text="Arquitectura").pack(side="left")
         self.model = ttk.Combobox(filters, state="readonly", values=ARCH, width=12)
-        self.model.set("cnn")
+        self.model.set("cnn_lstm")
         self.model.pack(side="left", padx=6)
         toolbar = ttk.Frame(results)
         toolbar.pack(fill="x")
+        self.result_buttons = {}
         for label, callback in (
             ("Comparar modelos", self.comparison_chart),
             ("Matriz de confusión", self.matrix), ("Curvas", self.curves),
             ("Guardar CSV", self.export), ("Clasificar WAV", self.predict),
         ):
-            ttk.Button(toolbar, text=label, command=callback).pack(side="left", padx=(0, 6))
+            button = ttk.Button(toolbar, text=label, command=callback)
+            button.pack(side="left", padx=(0, 6))
+            self.result_buttons[label] = button
         self.result_tabs = ttk.Notebook(results)
         self.result_tabs.pack(fill="both", expand=True, pady=(12, 0))
         summary = ttk.Frame(self.result_tabs, padding=12)
         dataset = ttk.Frame(self.result_tabs, padding=12)
+        tone = ttk.Frame(self.result_tabs, padding=12)
         self.prediction_tab = ttk.Frame(self.result_tabs, padding=12)
         self.result_tabs.add(summary, text="Resumen")
         self.result_tabs.add(dataset, text="Dataset")
+        self.result_tabs.add(tone, text="Tono (F0)")
         self.result_tabs.add(self.prediction_tab, text="Predicción")
 
         self.run_info = ttk.Label(summary, wraplength=760, justify="left")
@@ -214,6 +244,24 @@ class App:
             ("clase", "Clase"), ("hablante", "Hablante"),
             ("particion", "Partición"), ("audios", "Audios"),
         ), height=12)
+        tone_toolbar = ttk.Frame(tone)
+        tone_toolbar.pack(fill="x", pady=(0, 8))
+        self.tone_info = ttk.Label(tone_toolbar, text="El análisis de tono aparecerá al finalizar el entrenamiento.", wraplength=680)
+        self.tone_info.pack(side="left", fill="x", expand=True)
+        ttk.Button(tone_toolbar, text="Gráfico por grupo", command=self.tone_chart).pack(side="right")
+        ttk.Label(tone, text="Distribución por grupo").pack(anchor="w", pady=(0, 4))
+        self.tone_summary_table = self.table(tone, (
+            ("grupo", "Grupo"), ("audios_con_f0", "Audios"),
+            ("f0_mediana_grupo_hz", "F0 mediana (Hz)"),
+            ("bajo_porcentaje", "Bajo (%)"), ("normal_porcentaje", "Normal (%)"),
+            ("elevado_porcentaje", "Elevado (%)"),
+        ), height=4)
+        ttk.Label(tone, text="Categoría por audio").pack(anchor="w", pady=(10, 4))
+        self.tone_detail_table = self.table(tone, (
+            ("archivo", "Archivo"), ("grupo", "Grupo"),
+            ("f0_mediana_hz", "F0 mediana (Hz)"), ("categoria_tono", "Categoría de tono"),
+        ), height=8)
+        self.tone_detail_table.column("archivo", width=300, minwidth=180, anchor="w")
         ttk.Label(self.prediction_tab, text="Pulsa «Clasificar WAV» para usar el modelo guardado.").pack(anchor="w")
         self.results = self.text_area(self.prediction_tab)
         self.refresh()
@@ -290,6 +338,7 @@ class App:
             finished(code)
 
     def train(self):
+        """Valida los parámetros, crea una carpeta de corrida y lanza el worker."""
         if self.process:
             messagebox.showinfo("Proceso activo", "Espera a que finalice el proceso actual.")
             return
@@ -356,10 +405,14 @@ class App:
         return self.folders.get(self.selection.get())
 
     def show_results(self):
+        """Carga métricas, resumen del dataset y análisis F0 de la corrida elegida."""
         folder = self.selected()
         self.fill_table(self.metrics_table, [])
         self.fill_table(self.dataset_table, [])
+        self.fill_table(self.tone_summary_table, [])
+        self.fill_table(self.tone_detail_table, [])
         self.dataset_info.configure(text="El detalle del dataset no está disponible para esta corrida.")
+        self.tone_info.configure(text="El análisis de tono no está disponible para esta corrida.")
         if folder is None:
             self.run_info.configure(text="Todavía no hay corridas.")
             return
@@ -371,13 +424,35 @@ class App:
             config = json.loads(config_file.read_text(encoding="utf-8-sig"))
             lines.append(f"Dataset   {config.get('dataset', '—')}")
             lines.append(f"Arquitectura   {str(config.get('arch', '—')).upper()}     Épocas configuradas   {config.get('epochs', '—')}     Semilla   {config.get('seed', '—')}")
-        metrics = read_rows(folder / "comparacion_modelos.csv")
-        available = [arch for arch in ARCH if (folder / f"modelo_prosodia_{arch}.keras").is_file()]
-        self.model.configure(values=available or ARCH)
-        if self.model.get() not in (available or ARCH):
-            self.model.set((available or ARCH)[0])
+            if config.get("duracion_s"):
+                lines.append(f"Duración de audio   {config['duracion_s']} s")
+            estado = config.get("estado")
+            if estado:
+                nombres_estado = {
+                    "completada": "Completada", "parcial": "Parcial",
+                    "en_curso": "En curso", "invalidada": "Invalidada",
+                }
+                lines.append(f"Estado   {nombres_estado.get(estado, estado)}")
+            if estado == "invalidada" and config.get("motivo"):
+                lines.append(f"Motivo   {config['motivo']}")
+        else:
+            estado = None
+        invalidada = estado == "invalidada"
+        metrics = [] if invalidada else read_rows(folder / "comparacion_modelos.csv")
+        available = [] if invalidada else [
+            arch for arch in ARCH if (folder / f"modelo_prosodia_{arch}.keras").is_file()
+        ]
+        self.model.configure(values=available)
+        if invalidada:
+            self.model.set("")
+        elif available and self.model.get() not in available:
+            self.model.set(available[0])
+        for button in self.result_buttons.values():
+            button.configure(state="disabled" if invalidada else "normal")
         lines.append("Modelos guardados   " + (", ".join(arch.upper() for arch in available) or "Ninguno disponible"))
-        if not metrics:
+        if invalidada:
+            lines.append("No se muestran las métricas de esta corrida.")
+        elif not metrics:
             lines.append("Todavía no hay métricas de prueba para esta corrida.")
         self.run_info.configure(text="\n".join(lines))
         self.fill_table(self.metrics_table, [
@@ -403,6 +478,60 @@ class App:
                 for row in data
             ])
 
+        tone_data = read_rows(folder / "comparacion_tono.csv")
+        detail_data = read_rows(folder / "analisis_tono.csv")
+        thresholds_path = folder / "umbrales_tono.json"
+        if tone_data and thresholds_path.is_file():
+            thresholds = json.loads(thresholds_path.read_text(encoding="utf-8"))
+            self.tone_info.configure(text=(
+                "Umbrales relativos al entrenamiento: "
+                f"bajo ≤ {float(thresholds['f0_bajo_hasta_hz']):.1f} Hz; "
+                f"normal ≤ {float(thresholds['f0_normal_hasta_hz']):.1f} Hz; "
+                f"elevado > {float(thresholds['f0_normal_hasta_hz']):.1f} Hz."
+            ))
+            self.fill_table(self.tone_summary_table, [
+                (
+                    row["grupo"], row["audios_con_f0"], f"{float(row['f0_mediana_grupo_hz']):.1f}",
+                    f"{float(row['bajo_porcentaje']):.1f}", f"{float(row['normal_porcentaje']):.1f}",
+                    f"{float(row['elevado_porcentaje']):.1f}",
+                )
+                for row in tone_data
+            ])
+        if detail_data:
+            self.fill_table(self.tone_detail_table, [
+                (
+                    row["archivo"], row["grupo"],
+                    f"{float(row['f0_mediana_hz']):.1f}" if row["f0_mediana_hz"] not in ("", "nan", "NaN") else "—",
+                    row["categoria_tono"],
+                )
+                for row in detail_data
+            ])
+
+    def tone_chart(self):
+        """Grafica la proporción de tono bajo, normal y elevado por clase."""
+        path = self.artifact("comparacion_tono.csv")
+        if not path:
+            return
+        import pandas as pd
+        from matplotlib.figure import Figure
+        from matplotlib.ticker import PercentFormatter
+
+        results = pd.read_csv(path).set_index("grupo")
+        columns = {
+            "bajo_porcentaje": "Bajo",
+            "normal_porcentaje": "Normal",
+            "elevado_porcentaje": "Elevado",
+        }
+        figure = Figure(figsize=(8, 5), layout="tight")
+        axis = figure.add_subplot()
+        results[list(columns)].rename(columns=columns).div(100).plot.bar(
+            ax=axis, stacked=True, color=("#5470c6", "#91cc75", "#ee6666")
+        )
+        axis.yaxis.set_major_formatter(PercentFormatter(xmax=1))
+        axis.set(ylim=(0, 1), xlabel="Grupo del dataset", ylabel="Audios", title="Categorías de tono por grupo")
+        axis.legend(title="F0 mediana", loc="upper center", ncol=3, frameon=False)
+        self.show_figure("Comparación de tono por grupo", figure)
+
     def artifact(self, name):
         folder = self.selected()
         path = folder / name if folder else None
@@ -412,6 +541,7 @@ class App:
         return None
 
     def matrix(self):
+        """Abre la matriz de confusión del modelo seleccionado."""
         path = self.artifact(f"matriz_confusion_{self.model.get()}.png")
         if path:
             popup = tk.Toplevel(self.window)
@@ -422,6 +552,7 @@ class App:
             label.pack()
 
     def comparison_chart(self):
+        """Compara exactitud, precisión, recall y F1 de los modelos entrenados."""
         path = self.artifact("comparacion_modelos.csv")
         if not path:
             return
@@ -448,6 +579,7 @@ class App:
         self.show_figure("Comparación de modelos", figure)
 
     def curves(self):
+        """Muestra pérdida y exactitud de entrenamiento frente a validación."""
         path = self.artifact(f"historial_{self.model.get()}.csv")
         if not path:
             return
@@ -455,7 +587,24 @@ class App:
         from matplotlib.figure import Figure
         from matplotlib.ticker import PercentFormatter
 
-        history = pd.read_csv(path).set_index("epoca")
+        try:
+            history = pd.read_csv(path)
+            if "epoca" in history.columns:
+                history = history.set_index("epoca")
+            elif "Unnamed: 0" in history.columns:
+                # Corridas anteriores guardaron el índice de épocas sin su nombre.
+                history = history.set_index("Unnamed: 0")
+            else:
+                history.index = range(1, len(history) + 1)
+            required = {"loss", "accuracy", "val_loss", "val_accuracy"}
+            missing = sorted(required - set(history.columns))
+            if history.empty or missing:
+                detail = f"Faltan columnas: {', '.join(missing)}." if missing else "El archivo no contiene épocas."
+                messagebox.showwarning("Curvas no disponibles", f"No se pueden mostrar las curvas.\n{detail}\n\nArchivo: {path}")
+                return
+        except (OSError, pd.errors.EmptyDataError, pd.errors.ParserError) as error:
+            messagebox.showwarning("Curvas no disponibles", f"No se pudo leer el archivo de curvas:\n{path}\n\n{error}")
+            return
         figure = Figure(figsize=(9, 4), layout="tight")
         for ax, metric, label in zip(figure.subplots(1, 2), ("loss", "accuracy"), ("Pérdida", "Exactitud")):
             series = history[[metric, f"val_{metric}"]].rename(columns={
@@ -483,6 +632,7 @@ class App:
                 shutil.copyfile(path, destination)
 
     def predict(self):
+        """Selecciona un WAV y lo clasifica con el modelo de la corrida activa."""
         if self.process:
             messagebox.showinfo("Proceso activo", "Espera a que finalice el proceso actual.")
             return
