@@ -20,7 +20,7 @@ RAVDESS se reconoce directamente: el código de emoción se lee del nombre WAV y
 
 Este corpus tiene 1.440 audios de 24 actores y dos frases. Cada clase salvo `neutral` tiene 192 audios; `neutral` tiene 96. La separación por actor mide generalización a voces no vistas, pero una prueba con tres actores (180 audios) puede variar bastante según qué actores queden reservados. Como las expresiones son actuadas y el vocabulario es limitado, el resultado no representa por sí solo el desempeño con habla espontánea.
 
-Se descargó la versión de habla a 16 kHz publicada en [Zenodo](https://zenodo.org/records/11063852). Conserva la atribución y las condiciones de licencia indicadas en ese registro.
+El ZIP de RAVDESS Speech 16K está incluido en `data/RAVDESS_16k` mediante Git LFS. La interfaz permite elegirlo directamente como dataset; para usar el comando CLI, primero extráelo dentro de esa carpeta. Consulta el [registro del dataset](https://zenodo.org/records/11063852) y su [atribución/licencia](data/RAVDESS_16k/README.md).
 
 El script recorre las carpetas de forma recursiva. La primera carpeta dentro de la ruta indicada se toma como clase y el identificador del hablante se obtiene del inicio del nombre del WAV (antes del primer guion bajo).
 
@@ -58,7 +58,7 @@ Para usar el dataset RISC que está junto a este proyecto:
 python prosodia_dl.py train --data ..\RISC\RISC\speech --arch all
 ```
 
-El dataset RAVDESS a 16 kHz se encuentra en `data\RAVDESS_16k`. Para entrenar y comparar las ocho clases:
+Extrae `data\RAVDESS_16k\Audio_Speech_Actors_01-24_16k.zip` dentro de `data\RAVDESS_16k`. Luego entrena y compara las ocho clases:
 
 ```bash
 python prosodia_dl.py train --data data\RAVDESS_16k\Audio_Speech_Actors_01-24_16k --arch all

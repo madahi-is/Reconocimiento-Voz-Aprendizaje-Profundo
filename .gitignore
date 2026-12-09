@@ -1,3 +1,7 @@
 /corridas/
 /__pycache__/
-/data/
+/data/*
+!/data/RAVDESS_16k/
+/data/RAVDESS_16k/*
+!/data/RAVDESS_16k/Audio_Speech_Actors_01-24_16k.zip
+!/data/RAVDESS_16k/README.md
